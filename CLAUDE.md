@@ -42,3 +42,13 @@ State also has `totalProfit` and `settings: {pricePerBox, costPerBox}` (selling 
 box in EGP; cost defaults to 58.65 per the CSV: ladyfingers 260 EGP per 48 (4 rows of 12), box 6.5, spoon 0.3, cocoa 2 g at 195 EGP/500 g, espresso 5 g (estimate) at 180 EGP/250 g, +10% reserve; as of 2026-11-24). New ingredients added to INITIAL_ITEMS are auto-added to existing data with stock 0.
 
 Item fields: `id, name, unit, perBox, stock, packs` where `packs` = `[{size, label}]` (quick-add pack sizes, user-editable in the UI). Older data may still have `packSize`/`packLabel`; the UI converts them to `packs` on load.
+
+## Shared stock with Jimmy's restaurant (since 2026-12-02)
+`milk`, `yolks` and `sugar` share one stock with Jimmy's site (~/Projects/jimmys-store; Jimmy's ids
+`milk`, `eggs` (1 egg = 1 yolk), `sugar`). Each PUT sends the change in those items to the other DB's
+`inbox` table (Pages binding `JIMMY` = D1 `jimmys-store`); incoming rows wait in our `inbox`, are
+overlaid on GET (`ext` = last inbox id seen) and folded in on the next PUT. So when editing live data,
+send back the `ext` you pulled (site_data.py does) and never "fix" shared stock by writing both sites.
+History entries carry `sharedAfter` so undo only reverses this site's own change for shared items.
+Note: as of 2026-12-02 the local API token was rejected (401); live data can be read/written with
+`npx wrangler d1 execute tiramisu-db --remote` from ~/Projects/jimmys-store (Node at ~/.local/node/bin).
