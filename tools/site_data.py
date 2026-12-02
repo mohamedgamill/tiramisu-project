@@ -55,7 +55,7 @@ def main():
 
     with open(path, encoding="utf-8") as f:
         payload = json.load(f)
-    status, result = request("PUT", {"state": payload["state"], "version": payload["version"]})
+    status, result = request("PUT", {"state": payload["state"], "version": payload["version"], "ext": payload.get("ext", 0)})
     if status == 200:
         print(f"OK saved, new version {result.get('version')}")
     elif status == 409:

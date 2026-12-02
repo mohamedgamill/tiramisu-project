@@ -282,6 +282,10 @@
 
   let state = null;     // البيانات الحالية (نفس اللي على السيرفر)
   let version = 0;      // رقم النسخة على السيرفر
+  let ext = 0;          // آخر تغيير من جيميز (في الخامات المشتركة) داخل في البيانات اللي على الشاشة
+  // خامات مشتركة مع مطعم جيميز: ليها رصيد واحد بين الموقعين
+  const SHARED_IDS = ['milk', 'yolks', 'sugar'];
+  const sharedStocks = s => Object.fromEntries(s.items.filter(i => SHARED_IDS.includes(i.id)).map(i => [i.id, i.stock]));
   let busy = false;     // فيه عملية حفظ شغالة دلوقتي
 
   function freshState() {
@@ -351,16 +355,21 @@
     if (busy || !state) return false;
     const draft = JSON.parse(JSON.stringify(state));
     mutate(draft);
+    // عملية جديدة: نحفظ رصيد الخامات المشتركة بعدها، علشان التراجع يرجّع فرق العملية دي بس
+    if (draft.history.length === state.history.length + 1 && draft.history[0]) draft.history[0].sharedAfter = sharedStocks(draft);
     normalize(draft); // مثلاً بعد التراجع لنسخة قديمة من غير أحجام عبوات
     draft.history = draft.history.slice(0, MAX_HISTORY);
 
     setBusy(true);
     setStatus('⏳ جاري الحفظ...');
     try {
-      const { status, data } = await api('PUT', { state: draft, version });
+      const { status, data } = await api('PUT', { state: draft, version, ext });
       if (status === 200) {
+        // تغييرات وصلت من جيميز وإحنا بنحفظ: نضيفها على الشاشة
+        Object.entries(data.applied || {}).forEach(([id, d]) => { const it = draft.items.find(x => x.id === id); if (it && d) it.stock = Number((it.stock + d).toFixed(2)); });
         state = draft;
         version = data.version;
+        ext = data.ext || 0;
         render();
         setStatus('✅ محفوظ ومتزامن مع كل الأجهزة');
         return true;
@@ -368,6 +377,7 @@
       if (status === 409) {
         state = normalize(data.state);
         version = data.version;
+        ext = data.ext || 0;
         render();
         setStatus('✅ اتحدّثت البيانات من جهاز تاني');
         alert('البيانات اتغيّرت من جهاز تاني قبل ما تحفظ، والشاشة اتحدّثت بآخر أرقام.\nلو لسه محتاج العملية دي، اعملها تاني.');
@@ -396,9 +406,10 @@
         return;
       }
       if (data.state) {
-        if (data.version !== version) {
+        if (data.version !== version || (data.ext || 0) !== ext) {
           state = normalize(data.state);
           version = data.version;
+          ext = data.ext || 0;
           render();
         }
         setStatus('✅ محفوظ ومتزامن مع كل الأجهزة');
@@ -690,7 +701,14 @@
     }
     commit(s => {
       const last = s.history.shift();
+      const nowShared = sharedStocks(s);
       s.items = last.snapshot;
+      // الخامات المشتركة: نرجّع فرق العملية دي بس، من غير ما نلغي اللي جيميز استخدمه بعدها
+      s.items.forEach(it => {
+        if (!(it.id in nowShared)) return;
+        const after = last.sharedAfter && last.sharedAfter[it.id];
+        it.stock = typeof after === 'number' ? Number((nowShared[it.id] + it.stock - after).toFixed(2)) : nowShared[it.id];
+      });
       if (last.settingsSnapshot) s.settings = last.settingsSnapshot;
       if (last.type === 'produce') {
         s.totalProduced = Math.max(0, s.totalProduced - last.count);
@@ -708,9 +726,13 @@
     commit(s => {
       // نرجّع الكميات للبداية، بس نحتفظ بأحجام العبوات اللي اتضافت
       const oldPacks = {};
+      const s0 = { items: s.items };
       s.items.forEach(i => { oldPacks[i.id] = i.packs; });
       s.items = normalize({ items: JSON.parse(JSON.stringify(INITIAL_ITEMS)) }).items;
       s.items.forEach(i => { if (oldPacks[i.id]) i.packs = oldPacks[i.id]; });
+      // الخامات المشتركة مع جيميز مش بتتصفّر مع إعادة الضبط
+      const keep = sharedStocks(s0);
+      s.items.forEach(i => { if (i.id in keep) i.stock = keep[i.id]; });
       s.totalProduced = 0;
       s.totalProfit = 0;
       s.history = [{
@@ -758,6 +780,7 @@
         </div>
         <div class="item-stock">${formatNum(item.stock)} ${item.unit}</div>
         <div class="item-meta">الاستهلاك للعلبة: ${item.perBox} ${item.unit}</div>
+        ${SHARED_IDS.includes(item.id) ? '<div class="item-meta" style="font-weight:700;color:#1d4ed8">🔗 مشترك مع جيميز</div>' : ''}
         <div class="item-actions" style="margin-bottom:6px;">
           ${item.packs.map((p, i) => `<button class="btn-success" onclick="addPack('${item.id}', ${i})">+ ${escapeHtml(p.label)}</button>`).join('')}
           <button class="btn-secondary" style="padding:6px 10px;font-size:0.8rem;" onclick="newPack('${item.id}')">➕ حجم جديد</button>
