@@ -187,6 +187,22 @@
     .usage-list li.short { color: var(--danger); font-weight: 600; }
     .profit-result .usage-list li { border-bottom-color: #bbf7d0; }
     .profit-result .big { font-size: 1.3rem; font-weight: bold; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab { flex: 1; background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 12px; font-size: 1rem; }
+    .tab.active { background: var(--primary); color: white; border-color: var(--primary); }
+    .shop-summary {
+      background: var(--card); border: 1px solid var(--border); border-right: 5px solid var(--accent);
+      border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; font-size: 1rem; line-height: 1.8;
+    }
+    .shop-summary .big { font-size: 1.4rem; font-weight: bold; color: var(--primary); }
+    .shop-row {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+      margin-bottom: 10px; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center;
+    }
+    .shop-row.buy { border-color: #fca5a5; background: #fffafa; }
+    .shop-row .name { font-weight: bold; }
+    .shop-row .meta { color: var(--muted); font-size: 0.85rem; }
+    .shop-row .cost { font-weight: bold; font-size: 1.1rem; text-align: left; white-space: nowrap; }
     .loading { text-align: center; padding: 40px 16px; color: var(--muted); }
     body.busy button { opacity: 0.6; pointer-events: none; }
   </style>
@@ -206,6 +222,27 @@
 
   <div id="loadingBox" class="loading">⏳ جاري تحميل البيانات من السيرفر...</div>
   <div id="appContent" style="display:none;">
+
+  <div class="tabs">
+    <button id="tabBtnStock" class="tab active" onclick="showTab('stock')">📦 المخزون</button>
+    <button id="tabBtnShop" class="tab" onclick="showTab('shop')">🛒 قايمة الشرا</button>
+  </div>
+
+  <div id="tabShop" style="display:none;">
+    <div class="action-panel">
+      <div class="input-group">
+        <label for="shopTarget"><strong>عايز الخامات تكفي كام علبة؟</strong></label>
+        <input type="number" id="shopTarget" min="1" value="60" oninput="setShopTarget(this.value)" />
+      </div>
+      <div class="input-group" style="color:var(--muted);font-size:0.85rem;">
+        الأرقام بتتحسب من المخزون الحالي وسعر الشرا لكل خامة
+      </div>
+    </div>
+    <div id="shopSummary" class="shop-summary"></div>
+    <div id="shopList"></div>
+  </div>
+
+  <div id="tabStock">
 
   <div id="alertBox" class="alert-box">
     <h3>⚠️ تنبيه: خامات قربت تخلص (تكفي 10 علب أو أقل):</h3>
@@ -258,6 +295,7 @@
     <ul id="historyList" class="history-list"></ul>
   </div>
   </div>
+  </div>
 </div>
 
 <script>
@@ -274,6 +312,13 @@
     { id: 'cocoa', name: 'كاكاو (رش على الوش)', unit: 'جرام', perBox: 2, stock: 120, packSize: 500, packLabel: 'نص كيلو (500 جم)' },
     { id: 'espresso', name: 'بن إسبريسو', unit: 'جرام', perBox: 5, stock: 300, packSize: 250, packLabel: 'كيس (250 جم)' }
   ];
+
+  // سعر الشرا لكل وحدة (جنيه للجرام / للبسكوتة / للصفارة ...) من جدول التكاليف.
+  // الخامة بتاخده أول مرة بس، وبعد كده بيتعدّل من تاب قايمة الشرا.
+  const DEFAULT_UNIT_PRICES = {
+    mascarpone: 423 / 1000, biscuits: 260 / 48, cream: 258 / 1000, yolks: 6.4, milk: 70 / 1500,
+    sugar: 30 / 1000, boxes: 6.5, spoons: 0.3, stickers: 5, cocoa: 195 / 500, espresso: 180 / 250
+  };
 
   // البيانات القديمة اللي كانت محفوظة في المتصفح (بتتنقل للسيرفر أول مرة بس)
   const OLD_LOCAL_KEY = 'tiramisu_inventory_v1';
@@ -304,6 +349,9 @@
       if (!s.items.some(i => i.id === init.id)) s.items.push({ ...JSON.parse(JSON.stringify(init)), stock: 0 });
     });
     s.items.forEach(item => {
+      if (typeof item.unitPrice !== 'number' && typeof DEFAULT_UNIT_PRICES[item.id] === 'number') {
+        item.unitPrice = DEFAULT_UNIT_PRICES[item.id];
+      }
       if (!Array.isArray(item.packs)) {
         item.packs = item.packSize ? [{ size: item.packSize, label: item.packLabel || `${item.packSize} ${item.unit}` }] : [];
       }
@@ -744,11 +792,110 @@
     });
   }
 
+  // ===== تاب قايمة الشرا =====
+  const SHOP_TARGET_KEY = 'tiramisu_shop_target';
+  let shopTarget = Number(localStorage.getItem(SHOP_TARGET_KEY)) || 60;
+  document.getElementById('shopTarget').value = shopTarget;
+
+  function showTab(name) {
+    document.getElementById('tabStock').style.display = name === 'stock' ? '' : 'none';
+    document.getElementById('tabShop').style.display = name === 'shop' ? '' : 'none';
+    document.getElementById('tabBtnStock').classList.toggle('active', name === 'stock');
+    document.getElementById('tabBtnShop').classList.toggle('active', name === 'shop');
+    if (name === 'shop') renderShop();
+  }
+
+  function setShopTarget(val) {
+    const n = parseNumber(val);
+    if (!n || n <= 0) return;
+    shopTarget = n;
+    localStorage.setItem(SHOP_TARGET_KEY, String(n));
+    renderShop();
+  }
+
+  // يختار العبوة: أصغر عبوة تكفي الناقص، ولو مفيش، أكبر عبوة بالعدد اللي يكفي
+  function packsToBuy(item, need) {
+    const packs = [...item.packs].sort((a, b) => a.size - b.size);
+    if (!packs.length) return { qty: need, text: friendlyAmount(need, item.unit) };
+    const fits = packs.find(p => p.size >= need);
+    const pack = fits || packs[packs.length - 1];
+    const count = fits ? 1 : Math.ceil(need / pack.size);
+    return { qty: count * pack.size, text: `${count} × ${pack.label}` };
+  }
+
+  // العبوة اللي بنكتب بيها سعر الشرا: أكبر عبوة (زي كيلو الجبنة أو علبة البسكوت)
+  function refPack(item) {
+    return item.packs.length ? [...item.packs].sort((a, b) => b.size - a.size)[0] : { size: 1, label: item.unit };
+  }
+
+  function renderShop() {
+    if (!state) return;
+    let total = 0;
+    let buyCount = 0;
+    const rows = state.items.map(item => {
+      const covers = Math.floor(item.stock / item.perBox);
+      const need = Number((shopTarget * item.perBox - item.stock).toFixed(2));
+      const price = typeof item.unitPrice === 'number' ? item.unitPrice : null;
+      const left = `باقي ${friendlyAmount(item.stock, item.unit)}، يكفي ${covers} علبة`;
+      if (need <= 0) {
+        return `<div class="shop-row">
+          <div><div class="name">✅ ${escapeHtml(item.name)}</div><div class="meta">${left}</div></div>
+          <div class="cost" style="color:var(--success);">كفاية</div></div>`;
+      }
+      buyCount++;
+      const buy = packsToBuy(item, need);
+      const cost = price === null ? null : buy.qty * price;
+      if (cost !== null) total += cost;
+      return `<div class="shop-row buy">
+        <div>
+          <div class="name">🛒 ${escapeHtml(item.name)}</div>
+          <div class="meta">${left} · ناقص ${friendlyAmount(need, item.unit)}</div>
+          <div><strong>اشتري: ${escapeHtml(buy.text)}</strong></div>
+          <div class="meta">${price === null ? 'سعر الشرا مش متسجّل' : `السعر: ${formatNum(Number((price * refPack(item).size).toFixed(2)))} ج.م لـ ${escapeHtml(refPack(item).label)}`}
+            <button class="btn-secondary" style="padding:3px 8px;font-size:0.75rem;margin-right:6px;" onclick="editUnitPrice('${item.id}')">✏️ سعر الشرا</button></div>
+        </div>
+        <div class="cost">${cost === null ? '—' : money(cost)}</div></div>`;
+    });
+    document.getElementById('shopList').innerHTML = rows.join('');
+    document.getElementById('shopSummary').innerHTML = buyCount
+      ? `علشان تعمل <strong>${formatNum(shopTarget)} علبة</strong> محتاج تشتري <strong>${buyCount} خامة</strong><br>
+         هتكلفك تقريباً: <span class="big">${money(total)}</span>`
+      : `✅ المخزون اللي عندك يكفي <strong>${formatNum(shopTarget)} علبة</strong>، مش محتاج تشتري حاجة`;
+  }
+
+  function editUnitPrice(id) {
+    if (busy) return;
+    const item = state.items.find(i => i.id === id);
+    if (!item) return;
+    const pack = refPack(item);
+    const current = typeof item.unitPrice === 'number' ? formatNum(Number((item.unitPrice * pack.size).toFixed(2))) : '';
+    const val = prompt(`سعر ${item.name} كام جنيه لـ ${pack.label}؟`, current);
+    if (val === null) return;
+    const price = parseNumber(val);
+    if (isNaN(price) || price < 0) {
+      alert('من فضلك اكتب سعر صحيح');
+      return;
+    }
+    commit(s => {
+      const target = s.items.find(i => i.id === id);
+      if (!target) return;
+      const prevSnapshot = JSON.parse(JSON.stringify(s.items));
+      target.unitPrice = price / pack.size;
+      s.history.unshift({
+        type: 'edit',
+        text: `تعديل سعر شرا ${target.name}: ${formatNum(price)} ج.م لـ ${pack.label}`,
+        time: new Date().toLocaleString('ar-EG'),
+        snapshot: prevSnapshot
+      });
+    });
+  }
+
   function render() {
     if (!state) return;
     document.getElementById('loadingBox').style.display = 'none';
     document.getElementById('appContent').style.display = '';
     previewUsage(); // لو المخزون اتغيّر وإنت كاتب عدد، القايمة تتحدّث
+    renderShop();
 
     const grid = document.getElementById('itemsGrid');
     const alertBox = document.getElementById('alertBox');
